@@ -1,7 +1,6 @@
 import streamlit as st
 import pandas as pd
 import os
-import base64
 import pdfplumber
 from sentence_transformers import SentenceTransformer, util
 import nltk
@@ -9,22 +8,18 @@ from nltk.corpus import stopwords
 import string
 
 # ----------------------------
-# SETUP
+# APP CONFIG
 # ----------------------------
-st.set_page_config(page_title="Resume Screening App", layout="wide")
+st.set_page_config(page_title="AI Resume Screening System", layout="wide")
 
-# TITLE + IMAGE
 st.title("📄 AI Resume Screening System")
-st.image("https://cdn-icons-png.flaticon.com/512/3135/3135715.png", width=120)
-st.caption("Smart Candidate Screening using AI")
+st.caption("AI-powered Resume Screening + Ranking System")
 
-if not os.path.exists("resumes"):
-    os.makedirs("resumes")
-
+os.makedirs("resumes", exist_ok=True)
 DATA_FILE = "data.csv"
 
 # ----------------------------
-# MODEL
+# LOAD MODEL
 # ----------------------------
 @st.cache_resource
 def load_model():
@@ -32,9 +27,6 @@ def load_model():
 
 model = load_model()
 
-# ----------------------------
-# NLTK
-# ----------------------------
 nltk.download('stopwords', quiet=True)
 
 # ----------------------------
@@ -48,7 +40,7 @@ def preprocess(text):
     return " ".join(words)
 
 # ----------------------------
-# EXTRACT PDF
+# EXTRACT PDF TEXT
 # ----------------------------
 def extract_text(file_path):
     text = ""
@@ -61,7 +53,7 @@ def extract_text(file_path):
     return text
 
 # ----------------------------
-# SCORE
+# AI SCORE
 # ----------------------------
 def calculate_score(resume_text, jd_text):
     emb1 = model.encode(resume_text, convert_to_tensor=True)
@@ -79,16 +71,16 @@ def save_data(row):
         df.to_csv(DATA_FILE, mode='a', header=False, index=False)
 
 # ----------------------------
-# SHOW PDF
+# SAFE DOWNLOAD
 # ----------------------------
-def show_pdf(file_path):
+def download_resume(file_path):
     with open(file_path, "rb") as f:
-        base64_pdf = base64.b64encode(f.read()).decode("utf-8")
-
-    st.markdown(f"""
-    <iframe src="data:application/pdf;base64,{base64_pdf}" 
-    width="700" height="900"></iframe>
-    """, unsafe_allow_html=True)
+        st.download_button(
+            label="📥 Download Resume",
+            data=f.read(),
+            file_name=os.path.basename(file_path),
+            mime="application/pdf"
+        )
 
 # ----------------------------
 # SESSION STATE
@@ -124,17 +116,16 @@ if st.sidebar.button("Login"):
         st.session_state.logged_in = True
         st.session_state.role = "Candidate"
 
-# LOGOUT BUTTON
 if st.session_state.logged_in:
     if st.sidebar.button("🚪 Logout"):
         logout()
 
 # ----------------------------
-# CANDIDATE SECTION
+# CANDIDATE PAGE
 # ----------------------------
 if st.session_state.logged_in and st.session_state.role == "Candidate":
 
-    st.title("📄 Candidate Registration")
+    st.subheader("📄 Candidate Registration")
 
     name = st.text_input("👤 Name")
     email = st.text_input("📧 Email")
@@ -146,7 +137,7 @@ if st.session_state.logged_in and st.session_state.role == "Candidate":
     if st.button("Submit"):
         if name and email and resume:
 
-            file_path = f"resumes/{resume.name}"
+            file_path = f"resumes/{name}_{resume.name}"
 
             with open(file_path, "wb") as f:
                 f.write(resume.getbuffer())
@@ -164,13 +155,12 @@ if st.session_state.logged_in and st.session_state.role == "Candidate":
             st.warning("Please fill all fields")
 
 # ----------------------------
-# HR SECTION
+# HR PAGE
 # ----------------------------
 elif st.session_state.logged_in and st.session_state.role == "HR":
 
-    st.title("👨‍💼 HR Dashboard")
+    st.subheader("👨‍💼 HR Dashboard")
 
-    # HR ENTERS JD (NOW FIXED AS YOU WANTED)
     job_description = st.text_area("📌 Enter Job Description")
 
     threshold = 0.6
@@ -202,7 +192,7 @@ elif st.session_state.logged_in and st.session_state.role == "HR":
                         score = 0
                     else:
                         text_clean = preprocess(text)
-                        jd_clean = job_description.lower().strip()
+                        jd_clean = preprocess(job_description)
                         score = calculate_score(text_clean, jd_clean)
 
                     scores.append(score)
@@ -222,25 +212,31 @@ elif st.session_state.logged_in and st.session_state.role == "HR":
             st.dataframe(df)
 
             st.subheader("🎯 Selected Candidates")
-            st.dataframe(df[df["Status"] == "✅ Selected"])
+            selected_df = df[df["Status"] == "✅ Selected"]
+            st.dataframe(selected_df)
 
             st.subheader("❌ Rejected Candidates")
             st.dataframe(df[df["Status"] == "❌ Not Selected"])
 
+            # ----------------------------
+            # SHOW + DOWNLOAD RESUMES
+            # ----------------------------
             st.subheader("📂 Selected Resumes")
-
-            selected_df = df[df["Status"] == "✅ Selected"]
 
             if len(selected_df) == 0:
                 st.warning("No selected candidates")
             else:
                 for i in range(len(selected_df)):
+
                     name = selected_df.iloc[i]["Name"]
                     score = selected_df.iloc[i]["Score"]
                     file_path = f"resumes/{selected_df.iloc[i]['Resume']}"
 
                     with st.expander(f"👤 {name} (Score: {round(score*100,2)}%)"):
-                        show_pdf(file_path)
+
+                        download_resume(file_path)
+
+                        st.info("📌 Click download to view resume safely")
 
 # ----------------------------
 # DEFAULT
